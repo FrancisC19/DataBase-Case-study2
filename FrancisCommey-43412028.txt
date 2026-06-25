@@ -1,0 +1,211 @@
+Name:Francis Commey
+ID: 43412028
+Cohort: C
+
+Database Systems - Chapter 7 Exercises
+Case Study: Projects Schema (Exercises 7.24 - 7.28)
+
+Schema (from Chapter 5):
+Employee (empNo, fName, lName, address, DOB, sex, position, deptNo)
+Department (deptNo, deptName, mgrEmpNo)
+Project (projNo, projName, deptNo)
+WorksOn (empNo, projNo, dateWorked, hoursWorked)
+
+
+7.24
+
+CREATE TABLE Department (
+    deptNo      VARCHAR(4)      NOT NULL,
+    deptName    VARCHAR(25)     NOT NULL,
+    mgrEmpNo    VARCHAR(5)      NULL,
+    PRIMARY KEY (deptNo),
+    UNIQUE      (deptName)
+);
+
+CREATE TABLE Employee (
+    empNo       VARCHAR(5)      NOT NULL,
+    fName       VARCHAR(15)     NOT NULL,
+    lName       VARCHAR(15)     NOT NULL,
+    address     VARCHAR(30)     NULL,
+    DOB         DATE            NULL,
+    sex         CHAR(1)         NULL,
+    position    VARCHAR(20)     NULL,
+    deptNo      VARCHAR(4)      NOT NULL,
+    PRIMARY KEY (empNo),
+    FOREIGN KEY (deptNo) REFERENCES Department (deptNo),
+    CONSTRAINT ChkSex CHECK (sex IN ('M', 'F')),
+    CONSTRAINT ChkPosition CHECK (position IN
+        ('Manager', 'Team Leader', 'Analyst', 'Software Developer'))
+);
+
+CREATE TABLE Project (
+    projNo      VARCHAR(4)      NOT NULL,
+    projName    VARCHAR(25)     NOT NULL,
+    deptNo      VARCHAR(4)      NOT NULL,
+    PRIMARY KEY (projNo),
+    FOREIGN KEY (deptNo) REFERENCES Department (deptNo)
+);
+
+CREATE TABLE WorksOn (
+    empNo       VARCHAR(5)      NOT NULL,
+    projNo      VARCHAR(4)      NOT NULL,
+    dateWorked  DATE            NOT NULL,
+    hoursWorked DECIMAL(3,0)    NULL,
+    PRIMARY KEY (empNo, projNo, dateWorked),
+    FOREIGN KEY (empNo)  REFERENCES Employee (empNo),
+    FOREIGN KEY (projNo) REFERENCES Project (projNo),
+    CONSTRAINT ChkHours CHECK (hoursWorked BETWEEN 0 AND 40)
+);
+
+
+RESULT:
+Query OK, 0 rows affected. (all 4 tables created, sample data loaded, FK added)
+
+Tested the constraints with some bad inserts to make sure they actually work:
+
+INSERT INTO Employee VALUES ('E9','Test','User','x','2000-01-01','X','Manager','D1');
+Error: CHECK constraint failed: ChkSex
+
+INSERT INTO Employee VALUES ('E9','Test','User','x','2000-01-01','M','CEO','D1');
+Error: CHECK constraint failed: ChkPosition
+
+INSERT INTO WorksOn VALUES ('E1','P1','2026-02-01',50);
+Error: CHECK constraint failed: ChkHours
+
+All three constraints reject invalid values as expected.
+
+
+7.25
+
+CREATE VIEW FemaleManagerProjects AS
+SELECT p.projNo, p.projName, p.deptNo
+FROM Project p, Department d, Employee e
+WHERE p.deptNo = d.deptNo
+  AND d.mgrEmpNo = e.empNo
+  AND e.sex = 'F'
+ORDER BY p.projNo;
+
+SELECT * FROM FemaleManagerProjects;
+
+RESULT:
+projNo  projName    deptNo
+------  ----------  ------
+P1      CAD/CAM     D1
+P2      Web Design  D1
+
+
+7.26
+
+CREATE VIEW EmpProjHours (empNo, fName, lName, projName, hoursWorked)
+AS SELECT e.empNo, e.fName, e.lName, p.projName, w.hoursWorked
+FROM Employee e, Project p, WorksOn w
+WHERE e.empNo = w.empNo
+  AND p.projNo = w.projNo;
+
+SELECT * FROM EmpProjHours ORDER BY empNo;
+
+RESULT:
+empNo  fName   lName    projName            hoursWorked
+-----  ------  -------  ------------------  -----------
+E1     Tom     Daniels  Supplier Comms      8
+E2     Mary    Simpson  CAD/CAM             7
+E2     Mary    Simpson  CAD/CAM             7
+E3     Jane    Stevens  CAD/CAM             4
+E3     Jane    Stevens  Web Design          8
+E4     Eric    Adams    Web Design          6
+E5     Sally   Tanner   CAD/CAM             3
+E6     David   Mason    Supplier Comms      8
+E6     David   Mason    System Dev Project  5
+E7     Andrew  Cameron  Supplier Comms      2
+E8     James   Watson   System Dev Project  7
+E8     James   Watson   Supplier Comms      6
+
+
+7.27
+
+CREATE VIEW EmpProject(empNo, projNo, totalHours)
+AS SELECT w.empNo, w.projNo, SUM(hoursWorked)
+FROM Employee e, Project p, WorksOn w
+WHERE e.empNo = w.empNo AND p.projNo = w.projNo
+GROUP BY w.empNo, w.projNo;
+
+(a) SELECT * FROM EmpProject;
+
+RESULT:
+empNo  projNo  totalHours
+-----  ------  ----------
+E1     SCCS    8
+E2     P1      14
+E3     P1      4
+E3     P2      8
+E4     P2      6
+E5     P1      3
+E6     SCCS    8
+E6     SDP     5
+E7     SCCS    2
+E8     SCCS    6
+E8     SDP     7
+
+(b) SELECT projNo FROM EmpProject WHERE projNo = 'SCCS';
+
+RESULT:
+projNo
+------
+SCCS
+SCCS
+SCCS
+SCCS
+
+(c) SELECT COUNT(projNo) FROM EmpProject WHERE empNo = 'E1';
+
+RESULT:
+COUNT(projNo)
+-------------
+1
+
+(d) SELECT empNo, totalHours FROM EmpProject GROUP BY empNo;
+
+RESULT: this query shouldn't really work.
+totalHours isn't in the GROUP BY and it's not inside an aggregate function
+like SUM(), so the database doesn't really know which totalHours value to
+give back when an empNo has more than one row. For example E3 worked on two
+projects with totalHours 4 and 8 - if you group by empNo only, which one does
+it show? Most databases (Oracle, SQL Server, Postgres) would just give an
+error for this. SQLite ran it anyway and just picked one value for each
+group, but that's not something you should rely on. To actually get a useful
+answer you'd want:
+
+SELECT empNo, SUM(totalHours)
+FROM EmpProject
+GROUP BY empNo;
+
+
+7.28
+
+ANSWER:
+A materialized view is basically just the result of the query saved as a real
+table, so you don't have to recalculate it every time someone queries it. The
+catch is you have to update it whenever the data in Part changes, either right
+away or later on a schedule.
+
+For ExpensiveParts, it depends on what kind of change happens to Part:
+
+If someone inserts a new row where partCost is over 1000, you can just check
+if that partNo is already in the view and add it if it's not. You don't need
+to look at the rest of Part for this, the new row already tells you the part
+qualifies.
+
+Same thing if an existing row gets updated and the new partCost goes above
+1000 - you already know that part should be in the view from that one row.
+
+The tricky part is when a row gets deleted, or updated so partCost drops below
+1000. You can't just remove that partNo from the view straight away, because
+the same part might show up under a different contract that's still over
+1000 (remember partNo isn't the key on its own, contract is part of it too).
+So in that case you do have to go check the Part table again to see if there's
+still another row for that part above 1000 before you can safely remove it
+from the view.
+
+Basically: adding to the view doesn't need the base table, but removing from
+it does, because of the DISTINCT and the fact that one part can appear under
+several contracts.
